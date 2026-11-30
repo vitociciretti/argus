@@ -130,6 +130,38 @@ def build_clusters(results: list[ScanResult]) -> dict[str, Cluster]:
     return {k: c for k, c in by_key.items() if len(c.categories) >= 2}
 
 
+# Macro-fund relevance gates. A finding in one of these categories is capped at
+# importance 2 (background) unless it clears the bar that makes it a macro event.
+# Keeps "M6.0 in the Aleutians" and "$78M lab contract" out of the lead without
+# deleting them: they still render, just not as signals. Tunable under
+# [relevance.macro] in argus.toml; set enabled = false to restore raw importance.
+MACRO_GATES = {
+    "nat-hazards": ("magnitude", 7.5),     # only a great quake can move a supply chain
+    "gov-spending": ("amount", 1e9),       # only a >$1bn award is fiscal-scale
+    "biotech": (None, None),               # single-name, not macro
+    "labor": ("layoffs", 1000),          # only large layoff notices
+}
+
+
+def macro_gate(results: list[ScanResult], cfg: dict) -> None:
+    macro = cfg.get("relevance", {}).get("macro", {})
+    if not macro.get("enabled", True):
+        return
+    gates = {**MACRO_GATES, **{k: tuple(v) for k, v in macro.get("gates", {}).items()}}
+    for result in results:
+        gate = gates.get(result.category)
+        if gate is None:
+            continue
+        key, bar = gate
+        for f in result.findings:
+            if f.watchlist or f.extra.get("relevance", 0) >= 0.5:
+                continue  # watchlist hits and confluence/known-actor items are exempt
+            if key is None or f.record.metrics.get(key, 0) < bar:
+                if f.importance > 2:
+                    f.extra["demoted_from"] = f.importance
+                    f.importance = 2
+
+
 def apply(results: list[ScanResult], cfg: dict) -> list[Cluster]:
     """Score every finding, record the reasons in ``extra``, and gently boost the
     importance of material ones (capped at 5, same convention as the watchlist).
@@ -174,6 +206,7 @@ def apply(results: list[ScanResult], cfg: dict) -> list[Cluster]:
             if score >= 0.5:
                 f.importance = min(5, f.importance + 1)
 
+    macro_gate(results, cfg)
     return sorted(clusters.values(), key=lambda c: (-len(c.categories), c.display))
 
 

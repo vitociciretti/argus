@@ -50,7 +50,7 @@ def test_magnitude_from_amount():
     # magnitude alone (0.20 for $149M) is below the 0.5 boost bar — it colours the
     # 'why' and the relevance score but does not, by itself, jump importance.
     mid = finding("WALSH FEDERAL LLC contract", importance=3, metrics={"amount": 149e6})
-    apply([result("gov-spending", [mid])], {})
+    apply([result("regulatory", [mid])], {})  # non-gated category: tests scoring only
     assert mid.importance == 3
     assert mid.extra["relevance"] == 0.2
     assert any("$149M" in w for w in mid.extra["why"])

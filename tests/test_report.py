@@ -61,7 +61,8 @@ def test_render_sections():
     assert "# argus daily report — 2026-09-20" in text
     assert "## Watchlist hits" in text
     assert "Export controls tightened" in text
-    assert "_quiet — no changes_" in text
+    assert "quiet (1): ofac_sdn" in text and "## sanctions" not in text
+    assert "source returned 0 records" in text  # quiet sources collapse to one line
     assert "first run — baseline of 40 records seeded" in text
     assert "polymarket: WARNING — fetch returned 0 records" in text
     assert "kalshi: FAILED — boom" in text

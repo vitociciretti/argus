@@ -45,6 +45,8 @@ class Briefing:
     narrative: str
     signals: list[Signal]
     model: str
+    watch: list[str] = dataclasses.field(default_factory=list)  # what to watch today
+    ignore: str = ""                                            # one line: today's noise
 
 
 def _load_api_key(cfg: dict) -> str | None:
@@ -104,7 +106,9 @@ SYSTEM = """You are the analyst desk for a one-person systematic macro/futures f
 Every morning you receive argus, an OSINT delta feed: only things that CHANGED since \
 yesterday across sanctions, SEC ownership (13D/13G), federal rulemaking, court dockets, \
 short-interest, CFTC positioning, liquidity (RRP/TGA), trade chokepoints, clinical \
-trials, government contracts, prediction markets and attention gauges.
+trials, government contracts, prediction markets and attention gauges, plus web-page \
+changes on central-bank/regulator/treasury pages, news-narrative clusters and SEC \
+filing changes for systemically relevant names.
 
 Your job is to convert that catalog into a briefing a portfolio manager can act on in \
 sixty seconds. Rules:
@@ -115,11 +119,18 @@ sixty seconds. Rules:
   restate the headline.
 - If the day is genuinely quiet, say so plainly. Do not manufacture urgency.
 - No hedging padding, no "may or may not". Commit.
+- Frame everything as a macro risk-regime read: rates/liquidity, geopolitics/energy, \
+  policy uncertainty, funding stress, positioning. A natural-hazard or contract item \
+  matters only if it hits a supply chain, commodity or policy path; say how or drop it.
+- Web-page changes and filing diffs are first-hand: quote what changed, not that "a \
+  page changed".
 
 Return ONLY a JSON object, no prose around it, with exactly these keys:
 {
   "headline": "<=90 chars, the single most important read of the day",
   "narrative": "2-4 sentences: the state of the world per this feed and what a macro PM should watch",
+  "watch": ["<=2 concrete things to watch TODAY: a level, an event, a release>"],
+  "ignore": "<one short line naming today's noise a PM can skip>",
   "signals": [
     {"title": "<short>", "why": "<one clause: mechanism/exposure>",
      "categories": ["<category>", ...], "importance": <1-5>}
@@ -149,7 +160,42 @@ def _parse(text: str, model: str) -> Briefing | None:
         narrative=str(data.get("narrative", "")).strip(),
         signals=signals,
         model=model,
+        watch=[str(w).strip() for w in data.get("watch", []) if str(w).strip()][:3],
+        ignore=str(data.get("ignore", "")).strip(),
     )
+
+
+def _complete_cli(llm: dict, user: str) -> str | None:
+    """Run the briefing through ``claude -p`` (Claude Code's headless mode) so it
+    rides the machine's Max login instead of needing a pay-per-token API key.
+    Mirrors job-scout: a dedicated long-lived OAuth token file beats the Keychain,
+    which launchd and SSH see differently. One retry after a pause."""
+    import subprocess
+    import time
+
+    claude_bin = os.path.expanduser(llm.get("claude_bin", "~/.local/bin/claude"))
+    cmd = [claude_bin, "-p", "--model", llm.get("cli_model", "sonnet"), "--tools", "",
+           "--strict-mcp-config", "--no-session-persistence", "--output-format", "text"]
+    env = dict(os.environ)
+    token_file = llm.get("oauth_token_file")
+    if token_file:
+        path = pathlib.Path(token_file).expanduser()
+        if path.exists():
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = path.read_text().strip()
+    prompt = f"{SYSTEM}\n\n--- TODAY'S FEED ---\n{user}"
+    out = None
+    for attempt in (1, 2):
+        out = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
+                             timeout=int(llm.get("timeout", 300)), env=env)
+        if out.returncode == 0 or attempt == 2:
+            break
+        print(f"[synthesis] claude exited {out.returncode} (attempt 1): "
+              f"{out.stderr[:200]!r}; retrying in 60s", file=sys.stderr)
+        time.sleep(60)
+    if out is None or out.returncode != 0:
+        raise RuntimeError(f"claude exited {getattr(out, 'returncode', '?')}: "
+                           f"{(out.stderr if out else '')[:200]!r}")
+    return out.stdout
 
 
 def generate(
@@ -164,6 +210,17 @@ def generate(
         return None
     if not top and not clusters:
         return None  # nothing to brief on; the report's quiet-day lines suffice
+
+    if llm.get("provider", "api") == "claude-cli":
+        try:
+            text = _complete_cli(llm, _digest(results, top, clusters))
+            briefing = _parse(text or "", llm.get("cli_model", "sonnet"))
+            if briefing is None:
+                print("[synthesis] skipped — could not parse model JSON", file=sys.stderr)
+            return briefing
+        except Exception as exc:  # a broken model must not break the briefing
+            print(f"[synthesis] skipped — {type(exc).__name__}: {exc}", file=sys.stderr)
+            return None
 
     try:
         import anthropic

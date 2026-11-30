@@ -30,8 +30,12 @@ CATEGORY_ORDER = [
     "attention",
     "prediction-markets",
     "news-events",
+    "web-change",
+    "narrative",
+    "filings",
 ]
 LOW_IMPORTANCE_CAP = 10
+WATCHLIST_CAP = 10   # a watchlist section longer than this stops being a shortlist
 WATCHLIST_KEYS = ("tickers", "countries", "commodities", "terms")
 
 
@@ -143,6 +147,11 @@ def _briefing_lines(briefing, top: list[Finding] | None) -> list[str]:
         for s in briefing.signals:
             cats = f" _{', '.join(s.categories)}_" if s.categories else ""
             lines.append(f"- **[{s.importance}]** {s.title} — {s.why}{cats}")
+        if getattr(briefing, "watch", None):
+            lines.append("\n**Watch today**")
+            lines.extend(f"- {w}" for w in briefing.watch)
+        if getattr(briefing, "ignore", ""):
+            lines.append(f"\n_Skip: {briefing.ignore}_")
         lines.append(f"\n_briefing by {briefing.model}_")
         lines.append("")
     elif top:
@@ -199,7 +208,9 @@ def render(
 
     if watch_hits:
         lines.append("## Watchlist hits")
-        lines.extend(_bullet(f) for f in watch_hits)
+        lines.extend(_bullet(f) for f in watch_hits[:WATCHLIST_CAP])
+        if len(watch_hits) > WATCHLIST_CAP:
+            lines.append(f"- _+{len(watch_hits) - WATCHLIST_CAP} more lower-ranked watchlist hits not shown_")
         lines.append("")
 
     pulse = pulse_lines(results)
@@ -209,7 +220,12 @@ def render(
         lines.append("")
 
     order = {c: i for i, c in enumerate(CATEGORY_ORDER)}
-    for result in sorted(results, key=lambda r: (order.get(r.category, 99), r.source)):
+    ordered = sorted(results, key=lambda r: (order.get(r.category, 99), r.source))
+    quiet = [r.source for r in ordered
+             if not r.first_run and r.n_records > 0 and not any(not f.watchlist for f in r.findings)]
+    for result in ordered:
+        if result.source in quiet:
+            continue
         lines.append(f"## {result.category} ({result.source})")
         if result.first_run:
             lines.append(
@@ -223,7 +239,8 @@ def render(
             if any(f.watchlist for f in result.findings):
                 lines.append("_all findings shown under watchlist hits_")
             else:
-                lines.append("_quiet — no changes_")
+                lines.append("_quiet — no changes_" if result.n_records else
+                             "_⚠ source returned 0 records — check health_")
         else:
             high = [f for f in findings if f.importance >= 3]
             low = [f for f in findings if f.importance <= 2]
@@ -233,6 +250,9 @@ def render(
                 lines.append(f"- _+{hidden} more low-importance items not shown_")
         lines.append("")
 
+    if quiet:
+        lines.append(f"_✓ quiet ({len(quiet)}): {' · '.join(quiet)}_")
+        lines.append("")
     lines.append("## Source health")
     for result in sorted(results, key=lambda r: r.source):
         if result.n_records == 0:

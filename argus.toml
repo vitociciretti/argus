@@ -7,8 +7,9 @@
 [watchlist]
 tickers = []
 countries = ["Iran", "Russia", "Taiwan", "China"]
-commodities = ["crude oil", "natural gas", "uranium"]
-terms = ["export controls", "sanctions", "tariffs", "Strait of Hormuz"]
+commodities = ["crude oil", "natural gas", "uranium", "copper price", "gold price"]
+terms = ["export controls", "sanctions", "tariffs", "Strait of Hormuz", "Treasury refunding",
+         "repo market", "Bank of Japan", "private credit"]
 
 # Relevance ranking (deterministic, always on). Scores each finding above its
 # static per-form importance using known material actors, dollar/probability
@@ -23,6 +24,13 @@ top_n = 8                 # size of the "Top signals" lead section
 # deterministic Top-signals section (a broken model never breaks the briefing).
 [llm]
 enabled = false
+# provider = "api"        -> Anthropic SDK, needs ANTHROPIC_API_KEY (pay per token)
+# provider = "claude-cli" -> `claude -p` headless, rides a Max login (no API key).
+#   Needs oauth_token_file (from `claude setup-token`) for launchd/cron runs.
+provider = "api"
+# claude_bin = "~/.local/bin/claude"
+# oauth_token_file = "~/job-scout/.claude-oauth-token"
+# cli_model = "sonnet"
 model = "claude-opus-5"
 effort = "medium"         # low | medium | high | xhigh | max
 max_tokens = 2000
@@ -119,3 +127,25 @@ hot_points = 100
 [crtsh]
 # domains = ["yourcompany.com"]   # required — skipped until set
 window_days = 30
+
+# --- websint -----------------------------------------------------------------
+[relevance.macro]
+# Caps off-thesis items (small quakes, <$1bn contracts, biotech, small layoffs) at
+# importance 2 so the lead stays macro. enabled = false restores raw importance.
+enabled = true
+# gates = { "nat-hazards" = ["magnitude", 7.0] }
+
+[webwatch]
+# Page-change monitor: reports the lines ADDED since yesterday. Defaults: Fed,
+# FOMC calendar, Treasury, OFAC, ECB, BoJ, USTR. Override/extend:
+# pages = [{ name = "OPEC press", url = "https://www.opec.org/opec_web/en/press_room/28.htm" }]
+
+[rss_news]
+# Central-bank/regulator RSS (every new item) + 24h headline-volume spikes per
+# watchlist theme. topics = false to disable the Google News theme counter.
+topics = true
+
+[edgar_filings]
+# 8-K item decoding + 10-K/10-Q risk-factor diffs for systemically relevant names.
+# Contact is shared from [edgar_ownership].
+tickers = ["JPM", "BAC", "C", "GS", "MS", "WFC", "XOM", "CVX", "BX", "APO"]

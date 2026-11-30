@@ -11,7 +11,7 @@ import datetime as dt
 import html as html_mod
 
 from .core.base import Finding, Record, ScanResult
-from .report import CATEGORY_ORDER, LOW_IMPORTANCE_CAP, pulse_stat, sort_findings
+from .report import CATEGORY_ORDER, LOW_IMPORTANCE_CAP, WATCHLIST_CAP, pulse_stat, sort_findings
 
 IMPORTANCE_COLORS = {5: "#f43f5e", 4: "#fb923c", 3: "#fbbf24", 2: "#38bdf8", 1: "#64748b"}
 CATEGORY_ICONS = {
@@ -34,6 +34,9 @@ CATEGORY_ICONS = {
     "attention": "&#128064;",           # 👀
     "prediction-markets": "&#127919;",  # 🎯
     "news-events": "&#128225;",         # 📡
+    "web-change": "&#128269;",          # 🔍
+    "narrative": "&#128240;",           # 📰
+    "filings": "&#128196;",             # 📄
 }
 
 CSS = """
@@ -101,6 +104,9 @@ h2::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,rgba(148
 .reason{font-family:'JetBrains Mono',monospace;font-size:12px;color:#94a3b8}
 .linkout{margin-left:auto;flex-shrink:0;color:#334155;font-size:15px;text-decoration:none;transition:color .15s}
 .linkout:hover{color:#22d3ee}
+.watch{margin-top:14px;font-size:14px;color:#cbd5e1}.watch ul{margin:4px 0 0 18px;padding:0}
+.ign{margin-top:8px;font-size:13px;color:#64748b}
+.qline{color:#475569;font-size:13px;margin:6px 0 18px;line-height:1.7}.qline b{color:#34d399}
 .quiet{display:flex;gap:11px;align-items:center;color:#475569;font-size:13.5px;
  font-family:'JetBrains Mono',monospace;padding:15px 18px;
  border:1px dashed rgba(148,163,184,.2);border-radius:13px}
@@ -303,7 +309,8 @@ def _category_section(result: ScanResult) -> str:
         if any(f.watchlist for f in result.findings):
             body = _quiet("all findings shown under watchlist hits")
         else:
-            body = _quiet("quiet — no changes")
+            body = _quiet("quiet — no changes" if result.n_records else
+                          "source returned 0 records — check health")
     else:
         high = [f for f in findings if f.importance >= 3]
         low = [f for f in findings if f.importance <= 2]
@@ -366,9 +373,15 @@ def _briefing_section(briefing, top: list[Finding] | None) -> str:
         head = f'<div class="head">{_esc(briefing.headline)}</div>' if briefing.headline else ""
         narr = f'<div class="narr">{_esc(briefing.narrative)}</div>' if briefing.narrative else ""
         sigs_block = f'<div class="sigs">{sigs}</div>' if sigs else ""
+        watch = ""
+        if getattr(briefing, "watch", None):
+            items = "".join(f"<li>{_esc(w)}</li>" for w in briefing.watch)
+            watch = f'<div class="watch"><b>Watch today</b><ul>{items}</ul></div>'
+        ign = (f'<div class="ign"><b>Skip:</b> {_esc(briefing.ignore)}</div>'
+               if getattr(briefing, "ignore", "") else "")
         return (
             f'<div class="brief"><div class="kicker">&#9889; executive briefing</div>'
-            f'{head}{narr}{sigs_block}'
+            f'{head}{narr}{sigs_block}{watch}{ign}'
             f'<div class="by">briefing by {_esc(briefing.model)}</div></div>'
         )
     if top:
@@ -445,17 +458,25 @@ def render_html(
 
     watch_section = ""
     if watch_hits:
-        cards = "".join(_card(f, i) for i, f in enumerate(watch_hits))
+        cards = "".join(_card(f, i) for i, f in enumerate(watch_hits[:WATCHLIST_CAP]))
+        if len(watch_hits) > WATCHLIST_CAP:
+            cards += f'<div class="more">+{len(watch_hits) - WATCHLIST_CAP} more lower-ranked watchlist hits not shown</div>'
         watch_section = (
             '<section><h2><span class="icon">&#9889;</span>watchlist hits'
             f'<span class="count">{len(watch_hits)}</span></h2><div class="cards">{cards}</div></section>'
         )
 
     order = {c: i for i, c in enumerate(CATEGORY_ORDER)}
-    categories = "".join(
-        _category_section(r)
-        for r in sorted(results, key=lambda r: (order.get(r.category, 99), r.source))
-    )
+    ordered = sorted(results, key=lambda r: (order.get(r.category, 99), r.source))
+    active = [r for r in ordered if r.first_run or any(not f.watchlist for f in r.findings)]
+    quiet = [r.source for r in ordered if r not in active and r.n_records > 0]
+    active += [r for r in ordered if r not in active and r.n_records == 0]
+    categories = "".join(_category_section(r) for r in active)
+    if quiet:
+        categories += (
+            f'<div class="qline"><b>&#10003; quiet ({len(quiet)}):</b> '
+            f'{_esc(" · ".join(quiet))}</div>'
+        )
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
