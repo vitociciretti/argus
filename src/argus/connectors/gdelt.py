@@ -2,6 +2,8 @@
 is context rather than signal, so findings carry low importance."""
 from __future__ import annotations
 
+import time
+
 import datetime as dt
 import hashlib
 
@@ -65,14 +67,22 @@ class Gdelt(Connector):
             "timespan": self.cfg.get("timespan", "1d"),
             "sort": "datedesc",
         }
-        try:
-            resp = http.get(DOC_URL, params=params, min_interval=6.0, retries=False)
-        except Exception as exc:
-            if "429" in str(exc):
-                raise RuntimeError(
-                    "GDELT rate limit (429): penalty window active, next scan should succeed"
-                ) from exc
-            raise
+        # GDELT's limiter counts every retry as a new violation, so fast retries dig
+        # the hole deeper. Wait out the window instead: a few long, spaced attempts.
+        waits = self.cfg.get("retry_waits", [60, 150])
+        resp = None
+        for attempt in range(len(waits) + 1):
+            try:
+                resp = http.get(DOC_URL, params=params, min_interval=6.0, retries=False)
+                break
+            except Exception as exc:
+                if "429" not in str(exc):
+                    raise
+                if attempt == len(waits):
+                    raise RuntimeError(
+                        "GDELT rate limit (429) after patient retries: penalty window still active"
+                    ) from exc
+                time.sleep(waits[attempt])
         try:
             payload = resp.json()
         except ValueError:

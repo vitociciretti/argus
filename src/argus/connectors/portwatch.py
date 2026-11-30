@@ -8,13 +8,14 @@ crossing-based, so a long blockage doesn't re-fire daily.
 from __future__ import annotations
 
 import datetime as dt
+import urllib.parse
 from collections import defaultdict
 
 from ..core import http
 from ..core.base import Connector, Record, crossing_findings
 
 QUERY_URL = (
-    "https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services/"
+    "https://services9.arcgis.com/weJ1QsnbMYJlCHdG/ArcGIS/rest/services/"
     "Daily_Chokepoints_Data/FeatureServer/0/query"
 )
 
@@ -72,13 +73,20 @@ class PortWatch(Connector):
     def fetch(self) -> list[Record]:
         since = (dt.date.today() - dt.timedelta(days=50)).isoformat()
         params = {
-            "where": f"date >= DATE '{since}'",
+            # ArcGIS now types `date` as date-only and rejects DATE '...' literals with a
+            # misleading "Invalid URL"; a timestamp literal is accepted.
+            "where": f"date >= timestamp '{since} 00:00:00'",
             "outFields": "date,portid,portname,n_total",
             "orderByFields": "date DESC",
             "resultRecordCount": 3000,
             "f": "json",
         }
-        data = http.get(QUERY_URL, params=params, min_interval=2.0).json()
+        # %20 not '+': the ArcGIS front door now answers "+"-encoded spaces with a
+        # bare 400 "Invalid URL" (requests' default encoding).
+        query = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
+        data = http.get(QUERY_URL, params=query, min_interval=2.0).json()
+        if "error" in data:
+            raise RuntimeError(f"PortWatch API error: {data['error']}")
         rows = [f["attributes"] for f in data.get("features", [])]
         return build_records(rows, self.cfg.get("headline"))
 
